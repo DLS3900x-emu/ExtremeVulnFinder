@@ -3,11 +3,35 @@ import { join } from 'node:path';
 import type { ScanRecord } from '../types.js';
 
 /**
- * Persistent scan store. JSON-per-scan under data/scans so the desktop
- * dashboard survives restarts and reports can be generated offline.
+ * Resolve the writable data directory.
+ *
+ * Packaged binaries must never write next to themselves: an .exe launched from
+ * `C:\\Program Files` or a read-only share would fail, and it would also write
+ * into the pkg snapshot virtual filesystem. In that environment we use the OS
+ * per-user application data directory instead.
+ *
+ * Precedence: EVF_DATA_DIR → per-user app data (packaged) → ./data (source run).
  */
-const DATA_DIR = process.env.EVF_DATA_DIR ?? join(process.cwd(), 'data');
+function resolveDataDir(): string {
+  const override = process.env.EVF_DATA_DIR;
+  if (override) return override;
+
+  const packaged = typeof (process as unknown as { pkg?: unknown }).pkg !== 'undefined';
+  if (packaged) {
+    const home = process.env.LOCALAPPDATA ?? process.env.APPDATA ?? process.env.HOME ?? process.cwd();
+    const vendor = process.platform === 'win32' ? 'ExtremeVulnFinder' : '.extremevulnfinder';
+    return join(home, vendor, 'data');
+  }
+  return join(process.cwd(), 'data');
+}
+
+/**
+ * Persistent scan store. JSON-per-scan under data/scans so the dashboard
+ * survives restarts and reports can be generated offline.
+ */
+const DATA_DIR = resolveDataDir();
 const SCAN_DIR = join(DATA_DIR, 'scans');
+export const DATA_LOCATION = DATA_DIR;
 
 function ensureDirs(): void {
   mkdirSync(SCAN_DIR, { recursive: true });

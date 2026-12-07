@@ -93,8 +93,8 @@ function printFindings(record: ScanRecord, minSeverity: Severity): number {
   return shown.length;
 }
 
-async function main(): Promise<number> {
-  const args = parseArgs(process.argv.slice(2));
+export async function runCli(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const args = parseArgs(argv);
   const noColor = args.flags.has('no-color');
   if (noColor) for (const k of Object.keys(C)) (C as Record<string, string>)[k] = '';
 
@@ -115,9 +115,12 @@ Exit codes: 0 = no findings at/above --min-severity, 1 = findings present, 2 = e
   }
 
   if (args.command === 'serve') {
+    // The console is started by the entry point (main.ts) so the packaged
+    // binary can launch the GUI without a CommonJS dynamic import.
     const port = args.flags.get('port');
     if (typeof port === 'string') process.env.PORT = port;
-    await import('./server/app.js');
+    const { startServer } = await import('./server/app.js');
+    startServer();
     return 0;
   }
 
@@ -202,9 +205,18 @@ Exit codes: 0 = no findings at/above --min-severity, 1 = findings present, 2 = e
   return shown > 0 ? 1 : 0;
 }
 
-main()
-  .then((code) => process.exit(code))
-  .catch((err) => {
-    console.error(err);
-    process.exit(2);
-  });
+// Preserve `node dist/src/cli.js …` as a working entry point while letting
+// main.ts import runCli without triggering a scan.
+const isDirectRun =
+  typeof require !== 'undefined' && typeof module !== 'undefined'
+    ? require.main === module
+    : process.argv[1] !== undefined && process.argv[1].endsWith('cli.js');
+
+if (isDirectRun) {
+  runCli()
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error(err);
+      process.exit(2);
+    });
+}

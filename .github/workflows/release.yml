@@ -1,0 +1,177 @@
+name: Release
+
+# Builds the distributable Windows executable and attaches it to a GitHub
+# Release. Triggered by pushing a v* tag (or run manually).
+#
+# The Windows binary must be produced on a Windows runner: pkg embeds a Node.js
+# base binary for the target platform, so a .exe cannot be cross-built reliably
+# from Linux here.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. v1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Verify (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Unit tests
+        run: node --test "dist/test/*.test.js"
+      - name: CLI smoke test (code scan finds known vulnerabilities)
+        run: |
+          set -euo pipefail
+          node dist/src/cli.js code ./demo/vulnerable-code --no-color --json /tmp/smoke.json > /tmp/smoke.log || true
+          node -e "
+            const r = require('/tmp/smoke.json');
+            const crit = r.findings.filter(f => f.severity === 'critical').length;
+            console.log('findings:', r.findings.length, 'critical:', crit);
+            if (crit < 5) { console.error('expected the demo corpus to yield critical findings'); process.exit(1); }
+          "
+
+  windows:
+    name: Build Windows executable
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+      - run: npm install --no-save --no-audit --no-fund @yao-pkg/pkg@6.26.3
+
+      - name: Regenerate embedded GUI assets
+        run: npm run embed:assets
+
+      - name: Compile CommonJS bundle for packaging
+        run: npx tsc -p tsconfig.pkg.json
+
+      - name: Copy CommonJS package manifest into build output
+        shell: pwsh
+        run: Copy-Item package.pkg.json dist-pkg/package.json
+
+      - name: Build single-file executable
+        run: npx pkg dist-pkg/src/main.js --targets node22-win-x64 --output ExtremeVulnFinder.exe
+
+      - name: Smoke test the executable (CLI mode)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\ExtremeVulnFinder.exe help
+          if ($LASTEXITCODE -ne 0) { throw "help exited $LASTEXITCODE" }
+
+          # Scan the bundled demo corpus. Exit code 1 means "findings present",
+          # which is the expected result, so capture the report instead.
+          .\ExtremeVulnFinder.exe code .\demo\vulnerable-code --no-color --json smoke.json
+          if ($LASTEXITCODE -ne 1) { throw "expected exit 1 (findings present), got $LASTEXITCODE" }
+
+          $report = Get-Content smoke.json -Raw | ConvertFrom-Json
+          $critical = @($report.findings | Where-Object { $_.severity -eq 'critical' }).Count
+          Write-Host "findings: $($report.findings.Count)  critical: $critical"
+          if ($critical -lt 5) { throw "expected critical findings from the demo corpus" }
+
+      - name: Smoke test the executable (GUI mode, embedded assets)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PORT = '4399'
+          $env:EVF_DATA_DIR = Join-Path $env:RUNNER_TEMP 'evf-data'
+          $proc = Start-Process -FilePath .\ExtremeVulnFinder.exe -ArgumentList 'serve' -PassThru -RedirectStandardOutput gui.log
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Milliseconds 500
+            try {
+              $r = Invoke-WebRequest -Uri http://127.0.0.1:4399/ -UseBasicParsing -TimeoutSec 3
+              $css = Invoke-WebRequest -Uri http://127.0.0.1:4399/styles.css -UseBasicParsing -TimeoutSec 3
+              if ($r.StatusCode -eq 200 -and $r.Content -match 'ExtremeVulnFinder' -and $css.Length -gt 5000) {
+                $ok = $true; break
+              }
+            } catch { }
+          }
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Get-Content gui.log -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "GUI did not serve embedded assets on :4399" }
+          Write-Host "GUI served embedded index.html + styles.css"
+
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $h = Get-FileHash ExtremeVulnFinder.exe -Algorithm SHA256
+          "$($h.Hash)  ExtremeVulnFinder.exe" | Out-File -Encoding ascii ExtremeVulnFinder.exe.sha256
+          Get-Content ExtremeVulnFinder.exe.sha256
+          Write-Host "size: $((Get-Item ExtremeVulnFinder.exe).Length) bytes"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ExtremeVulnFinder-windows-x64
+          path: |
+            ExtremeVulnFinder.exe
+            ExtremeVulnFinder.exe.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: ExtremeVulnFinder ${{ inputs.tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## ExtremeVulnFinder ${{ inputs.tag || github.ref_name }}
+
+            Proprietary vulnerability assessment platform — autonomous web and
+            multi-language source code analysis.
+
+            ### Windows (x64)
+
+            `ExtremeVulnFinder.exe` is a single self-contained executable. No Node.js
+            installation is required.
+
+            ```
+            ExtremeVulnFinder.exe                 # launch the console UI
+            ExtremeVulnFinder.exe serve --port 4310
+            ExtremeVulnFinder.exe code .\src --min-severity high --sarif out.sarif
+            ExtremeVulnFinder.exe web http://127.0.0.1:4300 --aggressive
+            ExtremeVulnFinder.exe help
+            ```
+
+            Double-clicking the executable starts the console and serves it on
+            http://localhost:4310.
+
+            Verify the download with `ExtremeVulnFinder.exe.sha256`.
+
+            ### Authorization
+
+            Scanning systems you do not own or have written permission to test is
+            illegal in most jurisdictions. Non-local targets require
+            `--authorized --by "<name>"`; the attestation is recorded with the scan.
+            Local targets (localhost/127.0.0.1) are permitted for lab use.
+
+            ### Exit codes
+
+            `0` no findings at/above threshold · `1` findings present · `2` error or
+            authorization refusal.
+          files: |
+            ExtremeVulnFinder.exe
+            ExtremeVulnFinder.exe.sha256

@@ -55,6 +55,37 @@ Design guarantees that are enforced by tests:
 
 ---
 
+## Windows executable
+
+Every tagged release ships `ExtremeVulnFinder.exe` — a single self-contained
+binary. No Node.js install, no adjacent asset folder, no installer.
+
+```
+ExtremeVulnFinder.exe                 # launch the console UI (http://localhost:4310)
+ExtremeVulnFinder.exe serve --port 4310
+ExtremeVulnFinder.exe code .\src --min-severity high --sarif out.sarif
+ExtremeVulnFinder.exe web http://127.0.0.1:4300 --aggressive
+ExtremeVulnFinder.exe help
+```
+
+The GUI is compiled into the executable, so it works from a USB stick or a locked-down
+jump host. Scan history and reports are written to the per-user application data
+directory (`%LOCALAPPDATA%\ExtremeVulnFinder\data`); override with `EVF_DATA_DIR`.
+
+The binary is built on a Windows runner in CI (`.github/workflows/release.yml`) because
+`pkg` embeds a platform-specific Node.js base binary. To cut a release:
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0     # builds + publishes the .exe
+```
+
+Local packaging, if you are on Windows:
+
+```bash
+npm run embed:assets      # inline the GUI into src/server/assets.ts
+npm run package:win       # -> release/ExtremeVulnFinder.exe
+```
+
 ## Quick start
 
 ```bash
@@ -148,7 +179,10 @@ src/
 │   ├── taint.ts          Worklist interprocedural taint, secrets, crypto
 │   └── engine.ts         Code scan orchestration
 ├── server/               HTTP API, SSE stream, scan store, reports, stats
-└── cli.ts                CI-oriented command line interface
+│   └── assets.ts         GUI inlined into the binary (generated)
+├── cli.ts                CI-oriented command line interface
+├── serve.ts              `npm start` console bootstrap
+└── main.ts               packaged-binary dispatcher (GUI + CLI)
 ```
 
 Both engines share one event model. A scan is a pure function of its config that emits

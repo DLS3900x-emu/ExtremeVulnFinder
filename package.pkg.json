@@ -1,0 +1,6 @@
+{
+  "name": "extremevulnfinder-bin",
+  "private": true,
+  "type": "commonjs",
+  "bin": "dist-pkg/src/main.js"
+}

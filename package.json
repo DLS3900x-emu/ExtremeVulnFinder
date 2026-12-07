@@ -9,14 +9,19 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/src/server/app.js",
+    "start": "node dist/src/serve.js",
     "dev": "npm run build && npm run start",
     "cli": "node dist/src/cli.js",
     "demo": "node demo/vulnerable-app/server.js",
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
     "scan:demo": "node dist/src/cli.js web http://127.0.0.1:4300 --no-color",
     "sast:demo": "node dist/src/cli.js code demo/vulnerable-code --no-color",
-    "test:only": "node --test \"dist/test/*.test.js\""
+    "test:only": "node --test \"dist/test/*.test.js\"",
+    "embed:assets": "node scripts/embed-assets.mjs",
+    "build:pkg": "npm run embed:assets && tsc -p tsconfig.pkg.json && node -e \"require('fs').copyFileSync('package.pkg.json','dist-pkg/package.json')\"",
+    "package:win": "npm run build:pkg && pkg dist-pkg/src/main.js --targets node22-win-x64 --output release/ExtremeVulnFinder.exe",
+    "package:linux": "npm run build:pkg && pkg dist-pkg/src/main.js --targets node22-linux-x64 --output release/ExtremeVulnFinder",
+    "bin": "node dist-pkg/src/main.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

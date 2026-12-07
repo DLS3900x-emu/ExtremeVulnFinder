@@ -1,7 +1,6 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { EventEmitter } from 'node:events';
 import type { EngineEvent, ScanConfig, ScanRecord } from '../types.js';
 import { ScanStore } from './store.js';
@@ -10,11 +9,19 @@ import { createCodeScan, runCodeScan } from '../sast/engine.js';
 import { AUTHORIZATION_BANNER } from '../util/authorization.js';
 import { toJson, toMarkdown, toSarif, reportFilename } from './report.js';
 import { buildStatsSummary } from './stats.js';
+import { embeddedAssetFor } from './assets.js';
 
 const PORT = Number(process.env.PORT ?? 4310);
 const HOST = process.env.HOST ?? '0.0.0.0';
-const here = fileURLToPath(new URL('.', import.meta.url));
-const PUBLIC_DIR = join(here, '..', '..', '..', 'public');
+/**
+ * Directory holding the GUI assets for development runs.
+ *
+ * Deliberately resolved from the environment / working directory instead of
+ * `import.meta.url`: the packaged Windows build is compiled to CommonJS by pkg,
+ * which has no ESM module URL. Packaged builds serve the inlined assets in
+ * `assets.ts` and never touch the filesystem for the UI.
+ */
+const PUBLIC_DIR = process.env.EVF_PUBLIC_DIR ?? join(process.cwd(), 'public');
 
 const store = new ScanStore();
 const bus = new EventEmitter();
@@ -54,6 +61,16 @@ const MIME: Record<string, string> = {
 };
 
 async function serveStatic(res: http.ServerResponse, pathname: string): Promise<void> {
+  // Packaged binaries carry the console inside them; emit it directly.
+  const embedded = embeddedAssetFor(pathname);
+  if (embedded) {
+    res.writeHead(200, { 'Content-Type': embedded.contentType, 'Cache-Control': 'no-cache' });
+    res.end(embedded.body);
+    return;
+  }
+
+  // Development: serve from disk so the UI stays hot-editable. A missing file
+  // falls through to index.html, which makes deep links work with the SPA router.
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const safe = normalize(rel).replace(/^(\.\.[/\\])+/, '');
   const full = join(PUBLIC_DIR, safe);
@@ -62,7 +79,6 @@ async function serveStatic(res: http.ServerResponse, pathname: string): Promise<
     res.writeHead(200, { 'Content-Type': MIME[extname(full)] ?? 'application/octet-stream' });
     res.end(data);
   } catch {
-    // SPA fallback
     try {
       const data = await readFile(join(PUBLIC_DIR, 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -73,6 +89,7 @@ async function serveStatic(res: http.ServerResponse, pathname: string): Promise<
     }
   }
 }
+
 
 function startScan(kind: 'web' | 'code', body: Partial<ScanConfig> & { target: string }): ScanRecord {
   const record = kind === 'web' ? createWebScan(body) : createCodeScan(body);
@@ -232,13 +249,22 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`ExtremeVulnFinder console on http://${HOST}:${PORT}`);
-  console.log(AUTHORIZATION_BANNER.split('\n')[0]);
-  const scans = store.list();
-  if (scans.length > 0) console.log(`Loaded ${scans.length} historical scan(s) from ${join(process.cwd(), 'data')}`);
-});
+/**
+ * Start the console server on demand.
+ *
+ * This module is a library: importing it must never bind a port. The standalone
+ * entry point is `src/serve.ts`; the packaged binary dispatches from `main.ts`.
+ */
+export function startServer(port = PORT, host = HOST): http.Server {
+  return server.listen(port, host, () => {
+    console.log(`ExtremeVulnFinder console on http://${host}:${port}`);
+    console.log(AUTHORIZATION_BANNER.split('\n')[0]);
+    const scans = store.list();
+    if (scans.length > 0) console.log(`Loaded ${scans.length} historical scan(s)`);
+  });
+}
 
+// Stop in-flight scans cleanly on Ctrl+C.
 process.on('SIGINT', () => {
   for (const r of running.values()) r.stop();
   process.exit(0);
