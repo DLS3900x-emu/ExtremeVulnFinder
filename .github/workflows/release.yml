@@ -24,6 +24,7 @@ jobs:
   test:
     name: Verify (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -49,6 +50,7 @@ jobs:
     name: Build Windows executable
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
 
@@ -101,26 +103,46 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:PORT = '4399'
-          $env:EVF_DATA_DIR = Join-Path $env:RUNNER_TEMP 'evf-data'
-          $proc = Start-Process -FilePath .\ExtremeVulnFinder.exe -ArgumentList 'serve' -PassThru -RedirectStandardOutput gui.log
-          $ok = $false
-          foreach ($i in 1..30) {
-            Start-Sleep -Milliseconds 500
-            try {
-              $r = Invoke-WebRequest -Uri http://127.0.0.1:4399/ -UseBasicParsing -TimeoutSec 3
-              $css = Invoke-WebRequest -Uri http://127.0.0.1:4399/styles.css -UseBasicParsing -TimeoutSec 3
-              if ($r.StatusCode -eq 200 -and $r.Content -match 'ExtremeVulnFinder' -and $css.Length -gt 5000) {
-                $ok = $true; break
-              }
-            } catch { }
-          }
-          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-          Get-Content gui.log -ErrorAction SilentlyContinue
-          if (-not $ok) { throw "GUI did not serve embedded assets on :4399" }
-          Write-Host "GUI served embedded index.html + styles.css"
 
-          $global:LASTEXITCODE = 0
+          $env:PORT = '4399'
+          $env:EVF_DATA_DIR = Join-Path $env:RUNNER_TEMP 'evf-data-win'
+
+          $p = Start-Process -FilePath .\ExtremeVulnFinder.exe -ArgumentList 'serve' -PassThru `
+                 -RedirectStandardOutput gui.out.log -RedirectStandardError gui.err.log
+
+          # Probe with curl.exe (ships with the Windows runner) rather than
+          # Invoke-WebRequest, which is sensitive to proxy configuration and
+          # parser settings on hosted runners.
+          $ok = $false
+          $last = 'no attempt made'
+          foreach ($i in 1..40) {
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) { $last = "process exited early with code $($p.ExitCode)"; break }
+
+            $code = (& curl.exe -s -o index.html -w "%{http_code}" --max-time 3 http://127.0.0.1:4399/) 2>$null
+            if ($code -eq '200') {
+              $cssCode = (& curl.exe -s -o styles.css -w "%{http_code}" --max-time 3 http://127.0.0.1:4399/styles.css) 2>$null
+              $cssSize = 0
+              if (Test-Path styles.css) { $cssSize = (Get-Item styles.css).Length }
+              $hasTitle = Select-String -Path index.html -Pattern 'ExtremeVulnFinder' -Quiet -ErrorAction SilentlyContinue
+              if ($cssCode -eq '200' -and $cssSize -gt 5000 -and $hasTitle) { $ok = $true; break }
+              $last = "index=200 but css=$cssCode size=$cssSize title=$hasTitle"
+            } else {
+              $last = "GET / -> $code"
+            }
+          }
+
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+          Write-Host '--- stdout ---'
+          Get-Content gui.out.log -ErrorAction SilentlyContinue
+          Write-Host '--- stderr ---'
+          Get-Content gui.err.log -ErrorAction SilentlyContinue
+          Write-Host "--- last probe: $last ---"
+
+          if (-not $ok) { throw "GUI did not serve embedded assets on :4399 ($last)" }
+          Write-Host 'GUI served embedded index.html + styles.css from the packaged exe'
+
           exit 0
 
       - name: Checksum
