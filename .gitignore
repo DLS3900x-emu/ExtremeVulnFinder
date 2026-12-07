@@ -1,0 +1,13 @@
+node_modules/
+dist/
+data/
+*.log
+.env
+.DS_Store
+coverage/
+tmp/
+*.tsbuildinfo
+
+# build output for the packaged single-file binary, and local release artifacts
+dist-pkg/
+release/

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ExtremeVulnFinder — Security Console</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div id="app" class="shell">
+  <!-- ===== Title bar (desktop chrome) ===== -->
+  <header class="titlebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2 3.5 6v6c0 5 3.6 8.6 8.5 10 4.9-1.4 8.5-5 8.5-10V6L12 2Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.2 7.6 9.3v3.2c0 2.6 1.9 4.5 4.4 5.2 2.5-.7 4.4-2.6 4.4-5.2V9.3L12 7.2Z" fill="currentColor" opacity=".28"/><path d="m9.6 12.1 1.8 1.8 3.3-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </div>
+      <div>
+        <div class="brand-name">ExtremeVulnFinder</div>
+        <div class="brand-sub">Autonomous Security Intelligence</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+      <button class="nav-btn" data-view="scan">New Scan</button>
+      <button class="nav-btn" data-view="findings">Findings</button>
+      <button class="nav-btn" data-view="analytics">Analytics</button>
+      <button class="nav-btn" data-view="reports">Reports</button>
+    </nav>
+    <div class="titlebar-status">
+      <span class="pill" id="engine-pill"><i class="dot dot-green"></i> Engine online</span>
+      <span class="clock" id="clock"></span>
+    </div>
+  </header>
+
+  <main class="content">
+    <!-- ================= DASHBOARD ================= -->
+    <section class="view active" id="view-dashboard">
+      <div class="hero">
+        <div>
+          <h1>Attack-surface overview</h1>
+          <p class="muted">Continuous visibility across web targets and source repositories.</p>
+        </div>
+        <button class="btn btn-primary" data-goto="scan">＋ New scan</button>
+      </div>
+      <div class="kpi-row" id="kpi-row"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><h2>Findings by severity</h2><span class="muted small" id="sev-total"></span></div>
+          <div id="sev-chart" class="sev-chart"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Activity timeline</h2><span class="muted small">last 30 days</span></div>
+          <div id="timeline" class="timeline"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Recent scans</h2><button class="btn btn-ghost small" id="refresh-scans">Refresh</button></div>
+        <div id="scan-table" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- ================= NEW SCAN ================= -->
+    <section class="view" id="view-scan">
+      <div class="hero"><div><h1>Launch a scan</h1><p class="muted">Web application assessment or interprocedural code audit.</p></div></div>
+      <div class="grid-scan">
+        <div class="card">
+          <div class="card-head"><h2>Target</h2></div>
+          <div class="seg" id="kind-seg">
+            <button class="seg-btn active" data-kind="web">Web application</button>
+            <button class="seg-btn" data-kind="code">Source code</button>
+          </div>
+          <label class="field">
+            <span>Target URL / path</span>
+            <input id="target-input" placeholder="https://app.company.com  or  ./path/to/repo" autocomplete="off" />
+          </label>
+          <div id="web-opts">
+            <div class="field-row">
+              <label class="field"><span>Crawl depth</span><input id="opt-depth" type="number" min="1" max="4" value="2" /></label>
+              <label class="field"><span>Concurrency</span><input id="opt-conc" type="number" min="1" max="24" value="6" /></label>
+              <label class="field"><span>Request budget</span><input id="opt-budget" type="number" min="50" max="5000" value="900" /></label>
+            </div>
+            <label class="check"><input type="checkbox" id="opt-aggressive" /> <span>Aggressive mode — enable time-based command-injection checks</span></label>
+          </div>
+          <div id="code-opts" class="hidden">
+            <label class="field"><span>Exclude patterns (comma separated)</span><input id="opt-exclude" placeholder="vendor/,dist/,generated/" /></label>
+            <div class="muted small mt-8">Supports JS/TS, Python, PHP, Java, C#, Go, Rust, C/C++ — indexed into an interprocedural call graph.</div>
+          </div>
+          <div class="auth-box">
+            <label class="check"><input type="checkbox" id="opt-auth" /> <span><strong>I have explicit written authorization</strong> to test this target.</span></label>
+            <label class="field"><span>Authorized by (audit trail)</span><input id="opt-authby" placeholder="e.g. CISO / engagement ref" /></label>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary btn-lg" id="launch-btn">▶ Launch scan</button>
+            <button class="btn btn-ghost" id="stop-btn" disabled>■ Stop</button>
+          </div>
+          <div class="notice" id="launch-error"></div>
+        </div>
+
+        <div class="card live-card">
+          <div class="card-head">
+            <h2>Live telemetry</h2>
+            <span class="muted small" id="live-phase">idle</span>
+          </div>
+          <div class="progress-shell"><div class="progress-bar" id="progress-bar"></div></div>
+          <div class="progress-meta"><span id="progress-msg">Awaiting scan…</span><span id="progress-pct">0%</span></div>
+          <div class="live-stats" id="live-stats"></div>
+          <div class="console" id="console"></div>
+        </div>
+      </div>
+      <div class="card hidden" id="surface-card">
+        <div class="card-head"><h2>Discovered attack surface</h2><span class="muted small" id="surface-count"></span></div>
+        <div id="surface-list" class="surface-list"></div>
+      </div>
+    </section>
+
+    <!-- ================= FINDINGS ================= -->
+    <section class="view" id="view-findings">
+      <div class="hero">
+        <div><h1>Findings explorer</h1><p class="muted">Verified vulnerabilities with evidence and dataflow.</p></div>
+        <div class="filters">
+          <select id="scan-filter" class="select"></select>
+          <select id="sev-filter" class="select">
+            <option value="">All severities</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+            <option value="info">Info</option>
+          </select>
+          <input id="search-filter" class="input" placeholder="Search findings…" />
+        </div>
+      </div>
+      <div class="split">
+        <div class="card list-card"><div id="findings-list" class="findings-list"></div></div>
+        <div class="card detail-card"><div id="finding-detail" class="detail"><div class="empty">Select a finding to inspect evidence and remediation.</div></div></div>
+      </div>
+    </section>
+
+    <!-- ================= ANALYTICS ================= -->
+    <section class="view" id="view-analytics">
+      <div class="hero"><div><h1>Analytics</h1><p class="muted">Risk distribution, hot modules and target ranking.</p></div></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><h2>Modules by finding volume</h2></div><div id="module-chart" class="hbar-chart"></div></div>
+        <div class="card"><div class="card-head"><h2>Highest-risk targets</h2></div><div id="target-chart" class="hbars"></div></div>
+      </div>
+      <div class="card"><div class="card-head"><h2>Severity mix</h2></div><div id="mix-chart" class="mix"></div></div>
+    </section>
+
+    <!-- ================= REPORTS ================= -->
+    <section class="view" id="view-reports">
+      <div class="hero"><div><h1>Reports</h1><p class="muted">Export JSON, Markdown or SARIF for CI and GRC workflows.</p></div></div>
+      <div class="card"><div id="reports-list" class="report-list"></div></div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status-text">Ready</span>
+    <span class="spacer"></span>
+    <span class="muted small">Authorized testing only · Proprietary build 1.0.0</span>
+  </footer>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
