@@ -1,0 +1,25 @@
+{
+  "name": "extremevulnfinder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ExtremeVulnFinder \u2014 autonomous attack-surface intelligence for web applications and complex codebases.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/server/app.js",
+    "dev": "npm run build && npm run start",
+    "cli": "node dist/src/cli.js",
+    "demo": "node demo/vulnerable-app/server.js",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "scan:demo": "node dist/src/cli.js web http://127.0.0.1:4300 --no-color",
+    "sast:demo": "node dist/src/cli.js code demo/vulnerable-code --no-color",
+    "test:only": "node --test \"dist/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
